@@ -307,21 +307,46 @@ where
         // Never decrement below zero. An underflow wraps the counter to a
         // near-maximum value, which makes the buffer look permanently full and
         // wedges the writer.
-        #[cfg(feature = "antithesis-disk-asserts")]
-        {
-            #![allow(clippy::disallowed_types)] // once_cell::Lazy
-            antithesis_sdk::assert_always_greater_than_or_equal_to!(
-                self.total_buffer_size.load(Ordering::Acquire),
-                amount,
-                "ledger total_buffer_size decrement never underflows"
-            );
+        let mut last_total_buffer_size = self.total_buffer_size.load(Ordering::Acquire);
+        loop {
+            let actual_decrement = amount.min(last_total_buffer_size);
+            let new_total_buffer_size = last_total_buffer_size - actual_decrement;
+
+            match self.total_buffer_size.compare_exchange_weak(
+                last_total_buffer_size,
+                new_total_buffer_size,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(previous_buffer_size) => {
+                    #[cfg(feature = "antithesis-disk-asserts")]
+                    {
+                        #![allow(clippy::disallowed_types)] // once_cell::Lazy
+                        antithesis_sdk::assert_always_greater_than_or_equal_to!(
+                            previous_buffer_size,
+                            actual_decrement,
+                            "ledger total_buffer_size decrement never underflows",
+                            &serde_json::json!({
+                                "requested_decrement": amount,
+                                "actual_decrement": actual_decrement,
+                            })
+                        );
+                    }
+
+                    trace!(
+                        previous_buffer_size,
+                        new_buffer_size = new_total_buffer_size,
+                        requested_decrement = amount,
+                        actual_decrement,
+                        "Updated buffer size.",
+                    );
+                    break;
+                }
+                Err(current_buffer_size) => {
+                    last_total_buffer_size = current_buffer_size;
+                }
+            }
         }
-        let last_total_buffer_size = self.total_buffer_size.fetch_sub(amount, Ordering::AcqRel);
-        trace!(
-            previous_buffer_size = last_total_buffer_size,
-            new_buffer_size = last_total_buffer_size - amount,
-            "Updated buffer size.",
-        );
     }
 
     /// Gets the current reader file ID.

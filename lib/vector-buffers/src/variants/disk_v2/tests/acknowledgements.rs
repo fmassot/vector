@@ -49,6 +49,29 @@ async fn ack_updates_ledger_correctly() {
 }
 
 #[tokio::test]
+async fn total_buffer_size_decrement_saturates_at_zero() {
+    with_temp_dir(|dir| {
+        let data_dir = dir.to_path_buf();
+
+        async move {
+            let usage_handle = BufferUsageHandle::noop();
+            let config = DiskBufferConfigBuilder::from_path(data_dir)
+                .build()
+                .expect("creating buffer should not fail");
+            let ledger = Ledger::load_or_create(config, usage_handle)
+                .await
+                .expect("ledger should not fail to load/create");
+
+            ledger.increment_total_buffer_size(200);
+            ledger.decrement_total_buffer_size(392);
+
+            assert_eq!(0, ledger.get_total_buffer_size());
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn ack_wakes_reader() {
     with_temp_dir(|dir| {
         let data_dir = dir.to_path_buf();
