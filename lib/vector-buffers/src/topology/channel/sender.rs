@@ -101,6 +101,21 @@ where
         }
     }
 
+    pub(crate) async fn flush_to_disk(&mut self) -> crate::Result<()> {
+        match self {
+            Self::InMemory(_) => Ok(()),
+            Self::DiskV2(writer) => {
+                let mut writer = writer.lock().await;
+                writer.flush_to_disk().await.map_err(|e| {
+                    // Errors on the I/O path, which is all that flushing touches, are never recoverable.
+                    error!("Disk buffer writer has encountered an unrecoverable error.");
+
+                    e.into()
+                })
+            }
+        }
+    }
+
     pub fn capacity(&self) -> Option<usize> {
         match self {
             Self::InMemory(tx) => Some(tx.available_capacity()),
@@ -272,6 +287,16 @@ impl<T: Bufferable> BufferSender<T> {
         self.base.flush().await?;
         if let Some(overflow) = self.overflow.as_mut() {
             overflow.flush().await?;
+        }
+
+        Ok(())
+    }
+
+    #[async_recursion]
+    pub async fn flush_to_disk(&mut self) -> crate::Result<()> {
+        self.base.flush_to_disk().await?;
+        if let Some(overflow) = self.overflow.as_mut() {
+            overflow.flush_to_disk().await?;
         }
 
         Ok(())

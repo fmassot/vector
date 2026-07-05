@@ -9,7 +9,7 @@ use vector_buffers::topology::channel::BufferSender;
 
 use crate::{
     config::ComponentKey,
-    event::{EventArray, EventContainer},
+    event::{EventArray, EventContainer, EventRef},
 };
 
 pub enum ControlMessage {
@@ -344,9 +344,14 @@ impl<'a> SendGroup<'a> {
             }
             sender.send_reference = send_reference;
 
+            let needs_durable_flush = sender
+                .input
+                .as_ref()
+                .is_some_and(event_array_needs_durable_flush);
+
             // Now generate a send for that sender which we'll drive to completion.
             let send = async move {
-                sender.flush().await?;
+                sender.flush(needs_durable_flush).await?;
                 Ok(sender)
             };
 
@@ -476,6 +481,20 @@ impl<'a> SendGroup<'a> {
     }
 }
 
+fn event_array_needs_durable_flush(events: &EventArray) -> bool {
+    events.iter_events().any(event_ref_has_finalizers)
+}
+
+fn event_ref_has_finalizers(event: EventRef<'_>) -> bool {
+    let metadata = match event {
+        EventRef::Log(event) => event.metadata(),
+        EventRef::Metric(event) => event.metadata(),
+        EventRef::Trace(event) => event.metadata(),
+    };
+
+    !metadata.finalizers().is_empty()
+}
+
 struct Sender {
     inner: BufferSender<EventArray>,
     input: Option<EventArray>,
@@ -491,11 +510,15 @@ impl Sender {
         }
     }
 
-    async fn flush(&mut self) -> crate::Result<()> {
+    async fn flush(&mut self, durable: bool) -> crate::Result<()> {
         let send_reference = self.send_reference.take();
         if let Some(input) = self.input.take() {
             self.inner.send(input, send_reference).await?;
-            self.inner.flush().await?;
+            if durable {
+                self.inner.flush_to_disk().await?;
+            } else {
+                self.inner.flush().await?;
+            }
         }
 
         Ok(())
@@ -517,12 +540,13 @@ mod tests {
             channel::{BufferReceiver, BufferSender},
         },
     };
+    use vector_common::finalization::AddBatchNotifier;
     use vrl::value::Value;
 
     use super::{ControlMessage, Fanout};
     use crate::{
         config::ComponentKey,
-        event::{Event, EventArray, EventContainer, LogEvent},
+        event::{BatchNotifier, Event, EventArray, EventContainer, LogEvent},
         test_util::{collect_ready, collect_ready_events},
     };
 
@@ -673,6 +697,16 @@ mod tests {
                 std::slice::from_ref(&events)
             );
         }
+    }
+
+    #[test]
+    fn durable_flush_required_when_events_have_finalizers() {
+        let mut events = make_event_array(1);
+        assert!(!super::event_array_needs_durable_flush(&events));
+
+        let (batch, _receiver) = BatchNotifier::new_with_receiver();
+        events.add_batch_notifier(batch);
+        assert!(super::event_array_needs_durable_flush(&events));
     }
 
     #[tokio::test]

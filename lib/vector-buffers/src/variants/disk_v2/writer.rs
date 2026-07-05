@@ -1076,7 +1076,6 @@ where
             // We still flush ourselves to disk, etc, to make sure all of the data is there.
             should_open_next = true;
             self.flush_inner(true).await?;
-            self.flush_write_state();
 
             self.reset();
         }
@@ -1373,7 +1372,17 @@ where
         // behavior works on those platforms as well.
         if let Some(writer) = self.writer.as_mut() {
             writer.flush().await?;
+            self.flush_write_state();
             self.ledger.notify_writer_waiters();
+        } else {
+            debug_assert_eq!(
+                self.unflushed_events, 0,
+                "writer missing while events are still unflushed"
+            );
+            debug_assert_eq!(
+                self.unflushed_bytes, 0,
+                "writer missing while bytes are still unflushed"
+            );
         }
 
         if self.ledger.should_flush() || force_full_flush {
@@ -1401,9 +1410,24 @@ where
     /// variant will be returned describing the error.
     #[instrument(skip(self), level = "trace")]
     pub async fn flush(&mut self) -> io::Result<()> {
-        self.flush_inner(false).await?;
-        self.flush_write_state();
-        Ok(())
+        self.flush_inner(false).await
+    }
+
+    /// Flushes the writer and synchronizes both the data file and ledger to disk.
+    ///
+    /// This is used by topology senders before they let an upstream source return
+    /// an acknowledgement. Once this returns, the records made visible by the
+    /// flush and the ledger state that discovers them on restart have both been
+    /// driven to durable storage.
+    ///
+    /// # Errors
+    ///
+    /// If there is an error while flushing or synchronizing either the current
+    /// data file or the ledger, an error variant will be returned describing the
+    /// error.
+    #[instrument(skip(self), level = "trace")]
+    pub(crate) async fn flush_to_disk(&mut self) -> io::Result<()> {
+        self.flush_inner(true).await
     }
 }
 

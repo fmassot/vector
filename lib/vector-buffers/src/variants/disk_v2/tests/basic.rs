@@ -1,7 +1,21 @@
-use std::{io::Cursor, sync::Arc, time::Duration};
+use std::{
+    io::{self, Cursor},
+    path::Path,
+    pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    task::{Context, Poll},
+    time::Duration,
+};
 
 use futures::{StreamExt, stream};
-use tokio::{select, time::sleep};
+use tokio::{
+    io::{AsyncRead, AsyncWrite, ReadBuf},
+    select,
+    time::sleep,
+};
 use tokio_test::{assert_pending, task::spawn};
 use tracing::Instrument;
 use vector_common::finalization::Finalizable;
@@ -13,8 +27,111 @@ use crate::{
     EventCount, assert_buffer_is_empty, assert_buffer_records,
     buffer_usage_data::BufferUsageHandle,
     test::{MultiEventRecord, SizedRecord, acknowledge, install_tracing_helpers, with_temp_dir},
-    variants::disk_v2::{BufferWriter, DiskBufferConfigBuilder, Ledger, writer::RecordWriter},
+    variants::disk_v2::{
+        Buffer, BufferWriter, DiskBufferConfigBuilder, Filesystem, Ledger, ProductionFilesystem,
+        io::{AsyncFile, Metadata},
+        writer::RecordWriter,
+    },
 };
+
+#[derive(Clone, Debug)]
+struct SyncCountingFilesystem {
+    syncs: Arc<AtomicUsize>,
+}
+
+struct SyncCountingFile {
+    inner: tokio::fs::File,
+    syncs: Arc<AtomicUsize>,
+}
+
+impl AsyncRead for SyncCountingFile {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for SyncCountingFile {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+impl AsyncFile for SyncCountingFile {
+    async fn metadata(&self) -> io::Result<Metadata> {
+        self.inner.metadata().await.map(|metadata| Metadata {
+            len: metadata.len(),
+        })
+    }
+
+    async fn sync_all(&self) -> io::Result<()> {
+        self.syncs.fetch_add(1, Ordering::SeqCst);
+        self.inner.sync_all().await
+    }
+}
+
+impl Filesystem for SyncCountingFilesystem {
+    type File = SyncCountingFile;
+    type MemoryMap = memmap2::Mmap;
+    type MutableMemoryMap = memmap2::MmapMut;
+
+    async fn open_file_writable(&self, path: &Path) -> io::Result<Self::File> {
+        ProductionFilesystem
+            .open_file_writable(path)
+            .await
+            .map(|inner| SyncCountingFile {
+                inner,
+                syncs: Arc::clone(&self.syncs),
+            })
+    }
+
+    async fn open_file_writable_atomic(&self, path: &Path) -> io::Result<Self::File> {
+        ProductionFilesystem
+            .open_file_writable_atomic(path)
+            .await
+            .map(|inner| SyncCountingFile {
+                inner,
+                syncs: Arc::clone(&self.syncs),
+            })
+    }
+
+    async fn open_file_readable(&self, path: &Path) -> io::Result<Self::File> {
+        ProductionFilesystem
+            .open_file_readable(path)
+            .await
+            .map(|inner| SyncCountingFile {
+                inner,
+                syncs: Arc::clone(&self.syncs),
+            })
+    }
+
+    async fn open_mmap_readable(&self, path: &Path) -> io::Result<Self::MemoryMap> {
+        ProductionFilesystem.open_mmap_readable(path).await
+    }
+
+    async fn open_mmap_writable(&self, path: &Path) -> io::Result<Self::MutableMemoryMap> {
+        ProductionFilesystem.open_mmap_writable(path).await
+    }
+
+    async fn delete_file(&self, path: &Path) -> io::Result<()> {
+        ProductionFilesystem.delete_file(path).await
+    }
+}
 
 #[tokio::test]
 async fn basic_read_write_loop() {
@@ -64,6 +181,46 @@ async fn basic_read_write_loop() {
 
             // Make sure we got the right items.
             assert_eq!(actual_items, expected_items);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn flush_to_disk_synchronizes_the_data_file_even_before_the_periodic_flush() {
+    with_temp_dir(|dir| {
+        let data_dir = dir.to_path_buf();
+
+        async move {
+            let syncs = Arc::new(AtomicUsize::new(0));
+            let filesystem = SyncCountingFilesystem {
+                syncs: Arc::clone(&syncs),
+            };
+            let config = DiskBufferConfigBuilder::from_path(data_dir)
+                .filesystem(filesystem)
+                .flush_interval(Duration::from_hours(1))
+                .build()
+                .expect("creating buffer should not fail");
+            let usage_handle = BufferUsageHandle::noop();
+            let (mut writer, _, _) = Buffer::<SizedRecord>::from_config_inner(config, usage_handle)
+                .await
+                .expect("buffer should not fail to load");
+
+            writer
+                .write_record(SizedRecord::new(32))
+                .await
+                .expect("write should not fail");
+            let syncs_after_write = syncs.load(Ordering::SeqCst);
+
+            writer
+                .flush_to_disk()
+                .await
+                .expect("flush to disk should not fail");
+
+            assert!(
+                syncs.load(Ordering::SeqCst) > syncs_after_write,
+                "flush_to_disk must sync the data file before an upstream ack can be returned"
+            );
         }
     })
     .await;
