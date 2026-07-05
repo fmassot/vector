@@ -1077,6 +1077,9 @@ where
                             );
                         }
                         self.roll_to_next_data_file();
+                        self.handle_pending_acknowledgements(true)
+                            .await
+                            .context(IoSnafu)?;
                     }
 
                     return Err(e);

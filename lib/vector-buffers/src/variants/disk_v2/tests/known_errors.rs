@@ -97,6 +97,7 @@ async fn reader_throws_error_when_record_length_delimiter_is_zero() {
                 }
                 _ => panic!("read_result should be deserialization error"),
             }
+            assert_file_does_not_exist_async!(data_file_path);
         }
     })
     .await;
