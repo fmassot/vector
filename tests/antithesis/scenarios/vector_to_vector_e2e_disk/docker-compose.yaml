@@ -25,7 +25,7 @@ services:
       NO_COLOR: "1"
       # Shrink head's disk-buffer data file from the 128MiB default so files fill
       # and rotate constantly, but floor it to hold the largest payload class:
-      # 768KiB raw is ~1.5MiB once hex-encoded, and a record cannot span data
+      # 960KiB raw is ~1.875MiB once hex-encoded, and a record cannot span data
       # files. 2MiB leaves headroom for record framing.
       VECTOR_DISK_V2_MAX_DATA_FILE_SIZE: "2097152"
     volumes: ["v2v-buffer-head:/var/lib/vector"]
@@ -42,7 +42,7 @@ services:
     environment:
       NO_COLOR: "1"
       # Same as head: shrunk for constant rotation, floored at 2MiB to hold the
-      # largest payload class (768KiB raw, ~1.5MiB hex-encoded).
+      # largest payload class (960KiB raw, ~1.875MiB hex-encoded).
       VECTOR_DISK_V2_MAX_DATA_FILE_SIZE: "2097152"
     volumes: ["v2v-buffer-tail:/var/lib/vector"]
     healthcheck: *node-health

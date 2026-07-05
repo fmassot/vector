@@ -4,19 +4,22 @@
 
 use vector_buffers::WRITE_BUFFER_SIZE_V2;
 
-/// Payload lengths in bytes, one per id class. Sized around the disk_v2 write
-/// buffer so the produced records straddle the boundary at which the buffer is
-/// flushed to the data file: empty, a single byte, fractions of, just under, at,
-/// just over, and a record several times larger than the buffer.
+const NEAR_DATA_FILE_PAYLOAD_LEN: usize = 960 * 1024;
+
+/// Payload lengths in bytes, one per id class. The first class is near the
+/// 2MiB Antithesis data-file cap once hex-encoded, so early writes have a long
+/// window for termination-induced torn records. The remaining classes straddle
+/// the disk_v2 write-buffer boundary: just over, at, just under, fractions of,
+/// a single byte, and empty.
 const PAYLOAD_LENGTHS: [usize; 8] = [
-    0,
-    1,
-    WRITE_BUFFER_SIZE_V2 / 4,
-    WRITE_BUFFER_SIZE_V2 / 2,
-    WRITE_BUFFER_SIZE_V2 - 1,
-    WRITE_BUFFER_SIZE_V2,
+    NEAR_DATA_FILE_PAYLOAD_LEN,
     WRITE_BUFFER_SIZE_V2 + 1,
-    768 * 1024,
+    WRITE_BUFFER_SIZE_V2,
+    WRITE_BUFFER_SIZE_V2 - 1,
+    WRITE_BUFFER_SIZE_V2 / 2,
+    WRITE_BUFFER_SIZE_V2 / 4,
+    1,
+    0,
 ];
 
 /// One splitmix64 step. A full-avalanche mixer, so flipping any input bit
@@ -98,9 +101,9 @@ mod tests {
     fn distinct_ids_differ_in_content_at_equal_length() {
         // Ids in the same nonzero-length class but different ids must not produce
         // the same bytes, or a swapped-id corruption would slip past the oracle.
-        // Ids 2 and 10 share class 2 (a buffer-quarter of bytes).
-        let a = payload_for(2);
-        let b = payload_for(10);
+        // Ids 1 and 9 share class 1 (just over the write buffer size).
+        let a = payload_for(1);
+        let b = payload_for(9);
         assert_eq!(a.len(), b.len());
         assert!(!a.is_empty());
         assert_ne!(a, b);
