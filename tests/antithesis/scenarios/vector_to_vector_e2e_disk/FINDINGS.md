@@ -10,22 +10,28 @@ combine issues after proving they share the same root cause.
 
 - Issue 1: `post-recovery write makes progress`
   - Status: fixed locally
-  - Fix branch: `codex/disk-v2-post-recovery-progress`
+  - Fix branch:
+    [codex/disk-v2-post-recovery-progress](https://github.com/fmassot/vector/tree/codex/disk-v2-post-recovery-progress)
 - Issue 2: `an end-to-end-acked event was permanently lost`
   - Status: fixed locally
-  - Fix branch: `codex/disk-v2-acked-event-loss`
+  - Fix branch:
+    [codex/disk-v2-acked-event-loss](https://github.com/fmassot/vector/tree/codex/disk-v2-acked-event-loss)
 - Issue 3: `the writer blocks on a full buffer`
   - Status: fixed locally
-  - Fix branch: `codex/disk-v2-full-buffer-coverage`
+  - Fix branch:
+    [codex/disk-v2-full-buffer-coverage](https://github.com/fmassot/vector/tree/codex/disk-v2-full-buffer-coverage)
 - Issue 4: `the reader skips a torn or corrupted record and rolls the file`
   - Status: fixed locally
-  - Fix branch: `codex/disk-v2-torn-record-coverage`
+  - Fix branch:
+    [codex/disk-v2-torn-record-coverage](https://github.com/fmassot/vector/tree/codex/disk-v2-torn-record-coverage)
 - Issue 5: `ledger total_buffer_size decrement never underflows`
   - Status: fixed locally
-  - Fix branch: `codex/disk-v2-buffer-size-underflow`
+  - Fix branch:
+    [codex/disk-v2-buffer-size-underflow](https://github.com/fmassot/vector/tree/codex/disk-v2-buffer-size-underflow)
 - Issue 6: `every end-to-end-acked event survives faults and reaches the oracle`
   - Status: duplicate of Issue 2
-  - Fix branch: `codex/disk-v2-acked-event-loss`
+  - Fix branch:
+    [codex/disk-v2-acked-event-loss](https://github.com/fmassot/vector/tree/codex/disk-v2-acked-event-loss)
 
 ## Issue 1: Post-recovery Write Makes Progress
 
@@ -58,7 +64,8 @@ recovery.
 
 ### Fix
 
-Branch: `codex/disk-v2-post-recovery-progress`
+Branch:
+[codex/disk-v2-post-recovery-progress](https://github.com/fmassot/vector/tree/codex/disk-v2-post-recovery-progress)
 
 Files changed:
 
@@ -120,7 +127,8 @@ needed for restart discovery.
 
 ### Fix
 
-Branch: `codex/disk-v2-acked-event-loss`
+Branch:
+[codex/disk-v2-acked-event-loss](https://github.com/fmassot/vector/tree/codex/disk-v2-acked-event-loss)
 
 Files changed:
 
@@ -190,7 +198,8 @@ or drain before the writer reached the full-buffer wait loop.
 
 ### Fix
 
-Branch: `codex/disk-v2-full-buffer-coverage`
+Branch:
+[codex/disk-v2-full-buffer-coverage](https://github.com/fmassot/vector/tree/codex/disk-v2-full-buffer-coverage)
 
 Files changed:
 
@@ -240,7 +249,8 @@ enough to leave a torn or corrupted on-disk record for the reader to skip.
 
 ### Fix
 
-Branch: `codex/disk-v2-torn-record-coverage`
+Branch:
+[codex/disk-v2-torn-record-coverage](https://github.com/fmassot/vector/tree/codex/disk-v2-torn-record-coverage)
 
 Files changed:
 
@@ -301,7 +311,8 @@ it must never wrap below zero; the safe lower bound is zero.
 
 ### Fix
 
-Branch: `codex/disk-v2-buffer-size-underflow`
+Branch:
+[codex/disk-v2-buffer-size-underflow](https://github.com/fmassot/vector/tree/codex/disk-v2-buffer-size-underflow)
 
 Files changed:
 
@@ -363,7 +374,8 @@ return an acknowledgement.
 
 ### Fix
 
-No separate branch. Covered by `codex/disk-v2-acked-event-loss`.
+No separate branch. Covered by
+[codex/disk-v2-acked-event-loss](https://github.com/fmassot/vector/tree/codex/disk-v2-acked-event-loss).
 
 ### Verification
 
